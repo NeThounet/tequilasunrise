@@ -11,7 +11,6 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
-import kotlin.math.pow
 
 /** Le certificat vu à l'appairage est mémorisé, puis exigé à chaque connexion. */
 private fun Context.call(method: String, path: String, body: String? = null): String {
@@ -82,8 +81,8 @@ private fun Context.isOn(id: String) = JSONObject(call("GET", "/clip/v2/resource
     .getJSONArray("data").getJSONObject(0).getJSONObject("on").getBoolean("on")
 
 /** progress de 0 à 1 : du rouge orangé très faible au blanc chaud. */
-fun Context.hueSet(id: String, progress: Float, final: Float, millis: Long) {
-    val brightness = 1 + (final - 1).coerceAtLeast(0f) * progress.pow(2)
+fun Context.hueSet(id: String, progress: Float, final: Float, millis: Long, level: Float = progress) {
+    val brightness = 1 + (final - 1).coerceAtLeast(0f) * level
     val x = 0.62 - 0.17 * progress
     val y = 0.35 + 0.06 * progress
     call("PUT", "/clip/v2/resource/light/$id",
@@ -91,7 +90,7 @@ fun Context.hueSet(id: String, progress: Float, final: Float, millis: Long) {
 }
 
 /** Rampe par segments exécutés par le pont. Une lampe éteinte à la main n'est plus pilotée. */
-fun Context.hueRamp(duration: Long, final: Float) {
+fun Context.hueRamp(duration: Long, final: Float, kind: Int) {
     val lamps = hueChosen().toMutableSet()
     if (lamps.isEmpty()) { log("Hue : aucune lampe choisie"); return }
     val steps = (duration / 60_000).toInt().coerceIn(12, 60)
@@ -103,7 +102,7 @@ fun Context.hueRamp(duration: Long, final: Float) {
             for (id in lamps.toList()) runCatching {
                 if (id in started && !isOn(id)) { lamps.remove(id); log("Hue : lampe éteinte à la main") }
                 else if (n == 0) { hueSet(id, 0f, final, 0); started.add(id) }
-                else { hueSet(id, n.toFloat() / steps, final, segment); started.add(id) }
+                else { val f = n.toFloat() / steps; hueSet(id, f, final, segment, shape(f, kind)); started.add(id) }
             }.onFailure { log("Hue : ${it.message}") }
             if (lamps.isEmpty()) return
             // La commande n vise le point n, atteint à n × segment.
@@ -112,3 +111,31 @@ fun Context.hueRamp(duration: Long, final: Float) {
         log("Hue : lever terminé")
     } catch (_: InterruptedException) { log("Hue : arrêté") }
 }
+
+data class Lamp(val id: String, val device: String, val name: String, val on: Boolean, val level: Int, val reachable: Boolean)
+
+private fun Context.resources(type: String): List<JSONObject> {
+    val data = JSONObject(call("GET", "/clip/v2/resource/$type")).getJSONArray("data")
+    return (0 until data.length()).map { data.getJSONObject(it) }
+}
+
+/** État réel des lampes, tel que le pont le connaît. */
+fun Context.hueState(): List<Lamp> {
+    val links = resources("zigbee_connectivity")
+        .associate { it.getJSONObject("owner").getString("rid") to it.getString("status") }
+    return resources("light").map {
+        val device = it.getJSONObject("owner").getString("rid")
+        Lamp(it.getString("id"), device, it.getJSONObject("metadata").getString("name"),
+            it.getJSONObject("on").getBoolean("on"), it.optJSONObject("dimming")?.optDouble("brightness")?.toInt() ?: 0,
+            (links[device] ?: "connected") == "connected")
+    }.sortedBy { it.name }
+}
+
+fun Context.hueSwitch(id: String, on: Boolean, level: Int) {
+    call("PUT", "/clip/v2/resource/light/$id", """{"on":{"on":$on},"dimming":{"brightness":${level.coerceIn(1, 100)}}}""")
+}
+fun Context.hueBlink(device: String) { call("PUT", "/clip/v2/resource/device/$device", """{"identify":{"action":"identify"}}""") }
+fun Context.hueRename(device: String, name: String) {
+    call("PUT", "/clip/v2/resource/device/$device", JSONObject().put("metadata", JSONObject().put("name", name)).toString())
+}
+fun Context.hueForget() { prefs.edit().remove("hueKey").remove("hueCert").remove("hueIp").remove("hueLights").commit() }

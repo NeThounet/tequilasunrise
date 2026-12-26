@@ -16,6 +16,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,11 +47,11 @@ private val dayName = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 @Composable
 private fun Look(dark: Boolean, content: @Composable () -> Unit) {
     val colors = if (dark) darkColorScheme(
-        primary = Color(0xFFF2B266), onPrimary = Color(0xFF10272E), background = Color(0xFF0E242B),
+        primary = Color(0xFFF2B266), onPrimary = Color(0xFF10272E), background = Color(0xFF0E242B), surfaceContainerHighest = Color(0xFF16333C), surfaceContainer = Color(0xFF16333C), surfaceVariant = Color(0xFF2A464E), secondaryContainer = Color(0xFF2A464E), onSecondaryContainer = Color(0xFFEEF3F2),
         onBackground = Color(0xFFEEF3F2), onSurface = Color(0xFFEEF3F2), onSurfaceVariant = Color(0xFFA9BEC2),
         outline = Color(0xFF2A464E))
     else lightColorScheme(
-        primary = Color(0xFFA8432A), onPrimary = Color.White, background = Color(0xFFF2F4F3),
+        primary = Color(0xFFA8432A), onPrimary = Color.White, background = Color(0xFFF2F4F3), surfaceContainerHighest = Color(0xFFFFFFFF), surfaceContainer = Color(0xFFFFFFFF), surfaceVariant = Color(0xFFDCE7E6), secondaryContainer = Color(0xFFDCE7E6), onSecondaryContainer = Color(0xFF10272E),
         onBackground = Color(0xFF10272E), onSurface = Color(0xFF10272E), onSurfaceVariant = Color(0xFF4A5E63),
         outline = Color(0xFFD3DCDA))
     val base = Typography()
@@ -81,7 +84,7 @@ class MainActivity : ComponentActivity() {
                     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                         val wide = maxWidth >= 600.dp
                         val tabs = @Composable {
-                            listOf("Accueil", "Réveils", "Réglages").forEach {
+                            listOf("Accueil", "Réveils", "Lumières", "Réglages").forEach {
                                 TextButton({ go(it) }) {
                                     Text(it, color = if (it == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -90,14 +93,15 @@ class MainActivity : ComponentActivity() {
                         val page = @Composable {
                             key(version, tab) {
                                 when (tab) {
-                                    "Accueil" -> Page { Home { go("Réveils") } }
+                                    "Accueil" -> Page { Ringing(); Home { go("Réveils") } }
+                                    "Lumières" -> Page { Lights() }
                                     "Réglages" -> Page { Options() }
                                     else -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                         val e = editing
                                         if (wide || e == null) Box(if (wide) Modifier.width(300.dp) else Modifier) {
                                             Page { Alarms { editing = it } }
                                         }
-                                        if (e != null) key(e) { Page { Editor(e) { editing = null; version++ } } }
+                                        if (e != null) key(e) { Editor(e) { editing = null; version++ } }
                                     }
                                 }
                             }
@@ -107,7 +111,8 @@ class MainActivity : ComponentActivity() {
                             page()
                         } else Column {
                             Box(Modifier.weight(1f)) { page() }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { tabs() }
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth().height(56.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) { tabs() }
                         }
                     }
                 }
@@ -120,12 +125,12 @@ class MainActivity : ComponentActivity() {
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
 
-@Composable private fun Title(t: String) = Text(t, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
+@Composable fun Title(t: String) = Text(t, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
 @Composable private fun Big(t: String, size: Int) = Text(t, fontSize = size.sp, fontWeight = FontWeight(200), lineHeight = size.sp)
-@Composable private fun Muted(t: String) = Text(t, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-@Composable private fun Main(t: String, onClick: () -> Unit) =
+@Composable fun Muted(t: String) = Text(t, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+@Composable fun Main(t: String, onClick: () -> Unit) =
     Button(onClick, Modifier.fillMaxWidth().height(52.dp)) { Text(t) }
-@Composable private fun Second(t: String, onClick: () -> Unit) =
+@Composable fun Second(t: String, onClick: () -> Unit) =
     OutlinedButton(onClick, Modifier.fillMaxWidth().height(52.dp)) { Text(t) }
 @Composable private fun Line(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -133,16 +138,68 @@ class MainActivity : ComponentActivity() {
     }
     HorizontalDivider()
 }
-@Composable private fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) =
+@Composable fun Toggle(label: String, on: Boolean, set: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(on, set) }
 
-@Composable private fun Curve(from: Float, to: Float, minutes: Int) {
-    val color = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.fillMaxWidth().height(110.dp)) {
-        fun y(p: Float) = size.height * (1 - p / 100f)
-        drawLine(color, Offset(0f, y(from)), Offset(size.width, y(to)), 4.dp.toPx(), StrokeCap.Round)
+private fun JSONObject.clock(before: Double) = LocalTime.parse(getString("time")).minusMinutes(before.toLong()).toString()
+
+private fun JSONObject.dated(): JSONObject {
+    var date = LocalDate.now()
+    while (!date.atTime(LocalTime.parse(getString("time"))).minusMinutes(lead().toLong()).isAfter(LocalDateTime.now()))
+        date = date.plusDays(1)
+    return JSONObject(toString()).put("date", date.toString()).put("id", optLong("id", 0))
+}
+
+private fun Context.preview(o: JSONObject) {
+    val total = o.lead().toFloat()
+    startForegroundService(o.ring(this).putExtra("min", o.getDouble("min").toFloat() / total)
+        .putExtra("lmin", o.optDouble("lmin", o.getDouble("min")).toFloat() / total))
+}
+
+/** La signature de SUNRISE : le matin dessiné, le ciel qui s'éclaire puis le son qui monte. */
+@Composable private fun Timeline(o: JSONObject) {
+    val total = o.lead().toFloat()
+    @Composable fun lane(label: String, minutes: Double, from: Double, to: Double, kind: Int, brush: Brush) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Text(label, fontWeight = FontWeight.Bold); Muted("dès ${o.clock(minutes)}, pendant ${minutes.toInt()} min")
+        }
+        Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+            val start = size.width * (1 - minutes.toFloat() / total)
+            val path = Path().apply {
+                moveTo(start, size.height)
+                for (n in 0..40) {
+                    val v = (from + (to - from) * shape(n / 40f, kind)).toFloat() / 100f
+                    lineTo(start + (size.width - start) * n / 40f, size.height * (1 - v.coerceAtLeast(0.04f)))
+                }
+                lineTo(size.width, size.height); close()
+            }
+            drawPath(path, brush)
+            drawLine(Color.Gray, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+        }
     }
-    Muted("Son : ${from.toInt()} % → ${to.toInt()} % en $minutes min")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (o.lightMinutes() > 0) lane("Lumière", o.lightMinutes(), 4.0, o.optDouble("bright", 80.0), o.optInt("lcurve", 1),
+            Brush.horizontalGradient(listOf(Color(0xFF6E2C3E), Color(0xFFD9603B), Color(0xFFF6C667))))
+        lane("Son", o.getDouble("min"), o.getDouble("from"), o.getDouble("to"), o.optInt("curve", 0),
+            Brush.horizontalGradient(listOf(Color(0xFF2C5F6B), Color(0xFF5FA8B0))))
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Muted(o.clock(total.toDouble())); Muted("Debout ${o.getString("time")}") }
+    }
+}
+
+@Composable private fun Ringing() {
+    val c = LocalContext.current
+    var on by remember { mutableStateOf(RingService.running) }
+    LaunchedEffect(Unit) { while (true) { on = RingService.running; kotlinx.coroutines.delay(500) } }
+    if (!on) return
+    fun send(action: String, minutes: Int = 0) {
+        c.startService(Intent(c, RingService::class.java).setAction(action).putExtra("minutes", minutes))
+    }
+    Title("Réveil en cours")
+    Main("Arrêter") { send("STOP") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(5, 10, 15).forEach { OutlinedButton({ send("SNOOZE", it) }, Modifier.weight(1f)) { Text("+$it min") } }
+    }
+    Second("Couper le son, garder la lumière") { send("MUTE") }
 }
 
 @Composable private fun Home(open: () -> Unit) {
@@ -152,7 +209,9 @@ class MainActivity : ComponentActivity() {
         c.alarms().mapNotNull { o -> o.toAlarm().occurrences(ZonedDateTime.now()).firstOrNull()?.let { o to it } }
             .minByOrNull { it.second.begin.toInstant() }
     }
-    if (found == null) { Title("Aucun réveil prévu"); Main("Créer un réveil", open); return }
+    if (found == null) {
+        Title("Aucun réveil prévu"); Muted("Créez-en un pour vous réveiller en douceur."); Main("Créer un réveil", open); return
+    }
     val (o, next) = found
     val date = next.wake.toLocalDate().toString()
     fun answer(yes: Boolean) {
@@ -164,30 +223,28 @@ class MainActivity : ComponentActivity() {
         c.getSystemService(NotificationManager::class.java).cancel(100 + a.getInt("id"))
         c.log((if (yes) "Confirmé " else "Annulé ") + date); tick++
     }
-    Muted("${next.wake.format(dayName)} · ${o.getString("name")}")
+    val left = Duration.between(ZonedDateTime.now(), next.wake)
+    Muted("${next.wake.format(dayName)}, ${o.getString("name")}")
     Big(o.getString("time"), 96)
-    Curve(o.getDouble("from").toFloat(), o.getDouble("to").toFloat(), o.getDouble("min").toInt())
-    Line("Confirmation", when {
-        o.optString("ok") == date -> "Confirmé"
-        o.optString("ask").isEmpty() -> "Désactivée"
-        else -> "En attente · sans réponse, il sonne"
-    })
-    Line("Ambiance", o.getString("sound"))
-    Main("Maintenir ce réveil") { answer(true) }
-    Second("Annuler pour ce jour") { answer(false) }
-    Second("Tester en 1 minute") { c.startForegroundService(o.ring(c).putExtra("min", 1f)) }
-    Second("Arrêter le son") { c.stopService(Intent(c, RingService::class.java)) }
+    Text("Dans ${left.toHours()} h ${left.toMinutesPart()} min", color = MaterialTheme.colorScheme.primary)
+    Timeline(o)
+    if (o.optString("ask").isNotEmpty() && o.optString("ok") != date) Main("Oui, réveillez-moi") { answer(true) }
+    else if (o.optString("ok") == date) Muted("Réveil confirmé")
+    Second("Ne pas sonner ce jour-là") { answer(false) }
+    Second("Aperçu en 1 minute") { c.preview(o) }
 }
 
 private fun Context.save(o: JSONObject) {
     val all = alarms()
     if (!o.has("id")) o.put("id", (all.maxOfOrNull { it.getLong("id") } ?: 0L) + 1)
     all.removeAll { it.getLong("id") == o.getLong("id") }
-    var date = LocalDate.now()
-    while (!date.atTime(LocalTime.parse(o.getString("time"))).minusMinutes(o.getDouble("min").toLong()).isAfter(LocalDateTime.now()))
-        date = date.plusDays(1)
-    o.put("date", date.toString())
+    o.put("date", o.dated().getString("date"))
     all.add(o); store(all); plan(o)
+}
+
+private fun daysText(mask: Int) = when (mask) {
+    0 -> "Une seule fois"; 31 -> "En semaine"; 96 -> "Le week-end"; 127 -> "Tous les jours"
+    else -> listOf("lun", "mar", "mer", "jeu", "ven", "sam", "dim").filterIndexed { i, _ -> mask and (1 shl i) != 0 }.joinToString(" ")
 }
 
 @Composable private fun Alarms(edit: (JSONObject) -> Unit) {
@@ -196,127 +253,145 @@ private fun Context.save(o: JSONObject) {
     val list = remember(tick) { c.alarms().sortedBy { it.getString("time") } }
     Title("Mes réveils")
     list.forEach { o ->
-        Row(Modifier.fillMaxWidth().clickable { edit(JSONObject(o.toString())) }, Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Big(o.getString("time"), 52)
-                Text(o.getString("name"), fontWeight = FontWeight.Bold)
-                val days = "LMMJVSD".filterIndexed { i, _ -> o.getInt("days") and (1 shl i) != 0 }
-                Muted("${days.ifEmpty { "Une fois" }} · ${o.getString("sound")}")
+        Column(Modifier.fillMaxWidth().clickable { edit(JSONObject(o.toString())) }) {
+            Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Big(o.getString("time"), 48)
+                    Text("${o.getString("name")}, ${daysText(o.getInt("days")).lowercase()}", fontWeight = FontWeight.Bold)
+                    Muted((if (o.lightMinutes() > 0) "Lumière dès ${o.clock(o.lightMinutes())}\n" else "") + "Son dès ${o.clock(o.getDouble("min"))}")
+                }
+                Switch(o.optBoolean("on", true), { c.save(o.put("on", it)); tick++ })
             }
-            Switch(o.optBoolean("on", true), { c.save(o.put("on", it)); tick++ })
+            HorizontalDivider()
         }
-        HorizontalDivider()
     }
-    if (conflicts(list.map { it.toAlarm() }, ZonedDateTime.now()).isNotEmpty()) Muted("⚠ Des réveils se chevauchent.")
+    if (conflicts(list.map { it.toAlarm() }, ZonedDateTime.now()).isNotEmpty()) Muted("Deux réveils se chevauchent. Décalez l’un des deux.")
     Main("Nouveau réveil") {
-        edit(JSONObject().put("name", "Réveil").put("time", "07:00").put("days", 31).put("on", true)
-            .put("from", 2.0).put("to", 65.0).put("min", 20.0).put("sound", "vagues").put("ask", "20:00"))
+        edit(JSONObject().put("name", "Réveil").put("time", "07:00").put("days", 31).put("on", true).put("from", 2.0)
+            .put("to", 65.0).put("min", 20.0).put("lmin", 30.0).put("sound", "vagues").put("ask", "20:00"))
     }
 }
+
+/** Une ligne résumée qui s’ouvre : un seul réglage à la fois. */
+@Composable private fun Section(title: String, summary: String, open: Boolean, toggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Muted(summary) }
+            Text(if (open) "Fermer" else "Modifier", color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) Column(Modifier.padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable private fun Stepper(label: String, value: Int, set: (Int) -> Unit) =
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        OutlinedButton({ set((value - if (value > 10) 5 else 1).coerceAtLeast(1)) }) { Text("−") }
+        Text("$value min", Modifier.padding(horizontal = 12.dp), fontWeight = FontWeight.Bold)
+        OutlinedButton({ set((value + if (value >= 10) 5 else 1).coerceAtMost(60)) }) { Text("+") }
+    }
+
+@Composable private fun Level(label: String, value: Float, set: (Float) -> Unit) {
+    val word = when { value < 10 -> "à peine audible ou visible"; value < 40 -> "doux"; value < 70 -> "moyen"; else -> "fort" }
+    Text("$label : ${value.roundToInt()} %, $word")
+    Slider(value, set, valueRange = 1f..100f)
+}
+
+@Composable private fun Choices(labels: List<String>, selected: Int, set: (Int) -> Unit) =
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, t ->
+            if (i == selected) Button({ set(i) }, Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text(t) }
+            else OutlinedButton({ set(i) }, Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text(t) }
+        }
+    }
 
 @Composable private fun Editor(o: JSONObject, done: () -> Unit) {
     val c = LocalContext.current
-    var name by remember { mutableStateOf(o.getString("name")) }
-    var time by remember { mutableStateOf(o.getString("time")) }
-    var days by remember { mutableIntStateOf(o.getInt("days")) }
-    var from by remember { mutableFloatStateOf(o.getDouble("from").toFloat()) }
-    var to by remember { mutableFloatStateOf(o.getDouble("to").toFloat()) }
-    var min by remember { mutableFloatStateOf(o.getDouble("min").toFloat()) }
-    var sound by remember { mutableStateOf(o.getString("sound")) }
-    var ask by remember { mutableStateOf(o.optString("ask")) }
-    var light by remember { mutableStateOf(o.optBoolean("light", true)) }
-    var bright by remember { mutableFloatStateOf(o.optDouble("bright", 80.0).toFloat()) }
-    var holidays by remember { mutableStateOf(o.optBoolean("holidays")) }
-    fun pick(initial: String, set: (String) -> Unit) {
+    var d by remember { mutableStateOf(JSONObject(o.toString())) }
+    var open by remember { mutableStateOf("") }
+    fun set(k: String, v: Any) { d = JSONObject(d.toString()).put(k, v) }
+    fun flip(k: String) { open = if (open == k) "" else k }
+    fun pick(initial: String, result: (String) -> Unit) {
         val t = LocalTime.parse(initial)
-        TimePickerDialog(c, { _, h, m -> set(LocalTime.of(h, m).toString()) }, t.hour, t.minute, true).show()
+        TimePickerDialog(c, { _, h, m -> result(LocalTime.of(h, m).toString()) }, t.hour, t.minute, true).show()
     }
-    fun current() = JSONObject(o.toString()).put("name", name).put("time", time).put("days", days)
-        .put("from", from.roundToInt()).put("to", to.roundToInt()).put("min", min.roundToInt())
-        .put("sound", sound).put("ask", ask).put("holidays", holidays)
-        .put("light", light).put("bright", bright.roundToInt())
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            c.contentResolver.openInputStream(uri)?.use { input ->
-                File(c.safe.filesDir, "son").outputStream().use { input.copyTo(it) }
-            }
-            sound = "fichier"
+            c.contentResolver.openInputStream(uri)?.use { input -> File(c.safe.filesDir, "son").outputStream().use { input.copyTo(it) } }
+            set("sound", "fichier")
         }
     }
-    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nom") })
-    Box(Modifier.clickable { pick(time) { time = it } }) { Big(time, 80) }
-    Muted("Heure du volume maximal. Touchez pour modifier.")
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        "LMMJVSD".forEachIndexed { i, d ->
-            val on = days and (1 shl i) != 0
-            Box(Modifier.size(40.dp).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-                .clickable { days = days xor (1 shl i) }, Alignment.Center) {
-                Text(d.toString(), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground)
+    val days = d.getInt("days")
+    val light = d.optBoolean("light", true)
+    val sound = d.getDouble("min").toInt()
+    val lmin = d.optDouble("lmin", sound.toDouble()).toInt()
+    val from = d.getDouble("from").toFloat()
+    val to = d.getDouble("to").toFloat()
+    val bright = d.optDouble("bright", 80.0).toFloat()
+    val ask = d.optString("ask")
+    val curves = listOf("Régulière", "En douceur", "Sur la fin")
+    val sounds = listOf("vagues", "oiseaux", "fichier")
+    val names = listOf("Vagues", "Oiseaux", "Mon fichier")
+    val chosen = sounds.indexOf(d.getString("sound")).coerceAtLeast(0)
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(done) { Text("Annuler") }
+            Muted("Je veux être debout à")
+            Box(Modifier.clickable { pick(d.getString("time")) { set("time", it) } }) { Big(d.getString("time"), 88) }
+            Muted("Touchez l’heure pour la changer")
+            Timeline(d)
+            Section("Jours", daysText(days), open == "jours", { flip("jours") }) {
+                Choices(listOf("Semaine", "Week-end", "Tous"), listOf(31, 96, 127).indexOf(days)) { set("days", listOf(31, 96, 127)[it]) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    "LMMJVSD".forEachIndexed { i, letter ->
+                        val on = days and (1 shl i) != 0
+                        Box(Modifier.size(38.dp).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                            .clickable { set("days", days xor (1 shl i)) }, Alignment.Center) {
+                            Text(letter.toString(), color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+                Toggle("Ne pas sonner les jours fériés", d.optBoolean("holidays")) { set("holidays", it) }
+                OutlinedTextField(d.getString("name"), { set("name", it) }, Modifier.fillMaxWidth(), label = { Text("Nom du réveil") })
+            }
+            Section("Lumière", if (light) "$lmin min, jusqu’à ${bright.roundToInt()} %" else "Désactivée", open == "lumiere", { flip("lumiere") }) {
+                Toggle("Lever de soleil sur les lampes", light) { set("light", it) }
+                if (light) {
+                    Stepper("Durée", lmin) { set("lmin", it) }
+                    Level("Luminosité à la fin", bright) { set("bright", it.roundToInt()) }
+                    Text("Rythme"); Choices(curves, d.optInt("lcurve", 1)) { set("lcurve", it) }
+                    Second("Voir cette luminosité sur les lampes") {
+                        Thread { runCatching { c.hueChosen().forEach { c.hueSet(it, 1f, bright, 500) } }.onFailure { c.log("Hue : ${it.message}") } }.start()
+                    }
+                }
+            }
+            Section("Son", "${names[chosen]}, $sound min, jusqu’à ${to.roundToInt()} %", open == "son", { flip("son") }) {
+                Choices(names, chosen) { if (it == 2) file.launch(arrayOf("audio/*")) else set("sound", sounds[it]) }
+                Stepper("Durée", sound) { set("min", it) }
+                Level("Volume au début", from) { set("from", it.roundToInt()) }
+                Level("Volume à la fin", to) { set("to", it.roundToInt()) }
+                Text("Rythme"); Choices(curves, d.optInt("curve", 0)) { set("curve", it) }
+                Second("Écouter le volume de fin") { c.startForegroundService(d.dated().ring(c).putExtra("from", to).putExtra("light", false).putExtra("min", 1f)) }
+                Second("Arrêter l’écoute") { c.stopService(Intent(c, RingService::class.java)) }
+            }
+            Section("Confirmation", if (ask.isEmpty()) "Aucune question" else "La veille à $ask", open == "conf", { flip("conf") }) {
+                Toggle("Me demander la veille", ask.isNotEmpty()) { set("ask", if (it) "20:00" else "") }
+                if (ask.isNotEmpty()) { Second("Question à $ask") { pick(ask) { set("ask", it) } }; Muted("Sans réponse, le réveil sonne.") }
+            }
+            if (o.has("id")) TextButton({
+                c.cancelPlan(o); c.store(c.alarms().filter { it.getLong("id") != o.getLong("id") }); done()
+            }) { Text("Supprimer ce réveil") }
+        }
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            val next = d.dated().put("on", true).toAlarm().occurrences(ZonedDateTime.now()).firstOrNull()
+            Muted(next?.let { "Prochain réveil : ${it.wake.format(dayName)}" } ?: "Aucune date à venir")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ c.preview(d.dated()) }, Modifier.weight(1f).height(52.dp)) { Text("Aperçu 1 min") }
+                Button({ c.save(d.put("on", true)); done() }, Modifier.weight(1f).height(52.dp)) { Text("Enregistrer") }
             }
         }
-    }
-    Toggle("Silencieux les jours fériés", holidays) { holidays = it }
-    Curve(from, to, min.roundToInt())
-    Text("Volume de départ"); Slider(from, { from = it }, valueRange = 0f..100f)
-    Text("Volume d’arrivée"); Slider(to, { to = it }, valueRange = 0f..100f)
-    Text("Durée de la montée"); Slider(min, { min = it }, valueRange = 1f..60f)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("vagues", "oiseaux", "fichier").forEach { s -> FilterChip(sound == s, { sound = s }, { Text(s) }) }
-    }
-    Second("Importer un fichier") { file.launch(arrayOf("audio/*")) }
-    Toggle("Lever de soleil Hue", light) { light = it }
-    if (light) { Text("Luminosité finale : ${bright.roundToInt()} %"); Slider(bright, { bright = it }, valueRange = 1f..100f) }
-    Toggle("Confirmation la veille", ask.isNotEmpty()) { ask = if (it) "20:00" else "" }
-    if (ask.isNotEmpty()) Second("Question à $ask") { pick(ask) { ask = it } }
-    Main("Enregistrer") { c.save(current()); done() }
-    Second("Tester ce son") { c.startForegroundService(current().ring(c)) }
-    Second("Arrêter le test") { c.stopService(Intent(c, RingService::class.java)) }
-    if (o.has("id")) Second("Supprimer") {
-        c.cancelPlan(o); c.store(c.alarms().filter { it.getLong("id") != o.getLong("id") }); done()
     }
 }
 
-@Composable private fun Options() {
-    val c = LocalContext.current
-    Title("Réglages")
-    Second("Autoriser la batterie sans restriction") {
-        c.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${c.packageName}")))
-    }
-    Hue()
-    Text("Journal", fontWeight = FontWeight.Bold)
-    Muted(if (c.logFile().exists()) c.logFile().readLines().takeLast(30).reversed().joinToString("\n") else "Vide")
-}
-
-@Composable private fun Hue() {
-    val c = LocalContext.current
-    val ui = androidx.compose.runtime.rememberCoroutineScope()
-    var ip by remember { mutableStateOf(c.prefs.getString("hueIp", "")!!) }
-    var state by remember { mutableStateOf("") }
-    var lamps by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
-    var chosen by remember { mutableStateOf(c.hueChosen()) }
-    fun net(action: () -> Unit) {
-        Thread { runCatching(action).onFailure { state = "Erreur : ${it.message}" } }.start()
-    }
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (!ok) state = "Accès au réseau local refusé"
-    }
-    LaunchedEffect(Unit) {
-        allow.launch("android.permission.ACCESS_LOCAL_NETWORK")
-        if (c.prefs.contains("hueKey")) net { lamps = c.hueLights() }
-    }
-    Text("Philips Hue", fontWeight = FontWeight.Bold)
-    Second("Chercher le pont") {
-        state = "Recherche…"; c.hueFind { found -> ui.launch { ip = found; state = "Pont trouvé" } }
-    }
-    OutlinedTextField(ip, { ip = it }, Modifier.fillMaxWidth(), label = { Text("Adresse IP du pont") })
-    Muted("Appuyez sur le bouton rond du pont, puis sur Connecter.")
-    Main("Connecter") { net { state = c.huePair(ip); if (c.prefs.contains("hueKey")) lamps = c.hueLights() } }
-    if (state.isNotEmpty()) Muted(state)
-    lamps.forEach { (id, name) ->
-        Toggle(name, id in chosen) { on ->
-            chosen = if (on) chosen + id else chosen - id
-            c.prefs.edit().putStringSet("hueLights", chosen).apply()
-        }
-        Second("Tester $name") { net { c.hueSet(id, 1f, 40f, 500) } }
-    }
-}

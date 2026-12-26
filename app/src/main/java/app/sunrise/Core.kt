@@ -19,6 +19,12 @@ val Context.prefs get() = safe.getSharedPreferences("p", Context.MODE_PRIVATE)
 fun Context.logFile() = File(safe.filesDir, "journal.txt")
 fun Context.log(msg: String) =
     logFile().appendText(SimpleDateFormat("dd/MM HH:mm:ss", Locale.FRANCE).format(Date()) + "  " + msg + "\n")
+/** Courbes : 0 linéaire, 1 douce, 2 accélérée à la fin. */
+fun shape(f: Float, kind: Int) = when (kind) { 1 -> f * f * (3 - 2 * f); 2 -> f * f * f; else -> f }
+
+fun JSONObject.lightMinutes() = if (optBoolean("light", true)) optDouble("lmin", getDouble("min")) else 0.0
+fun JSONObject.lead() = maxOf(getDouble("min"), lightMinutes())
+
 fun gain(percent: Float) = if (percent <= 0f) 0f else 10f.pow((percent - 100f) * 0.5f / 20f)
 
 fun Context.alarms(): MutableList<JSONObject> {
@@ -35,7 +41,7 @@ fun JSONObject.toAlarm(): Alarm {
         date = if (getInt("days") == 0) LocalDate.parse(getString("date")) else null,
         enabled = optBoolean("on", true), skipHolidays = optBoolean("holidays"),
         cancelled = (0 until c.length()).map { LocalDate.parse(c.getString(it)) }.toSet(),
-        leadMinutes = getDouble("min").toLong().coerceAtLeast(1),
+        leadMinutes = lead().toLong().coerceAtLeast(1),
     )
 }
 
@@ -43,7 +49,8 @@ fun JSONObject.ring(c: Context) = Intent(c, RingService::class.java)
     .putExtra("name", getString("name")).putExtra("sound", getString("sound"))
     .putExtra("from", getDouble("from").toFloat()).putExtra("to", getDouble("to").toFloat())
     .putExtra("min", getDouble("min").toFloat())
-    .putExtra("light", optBoolean("light", true)).putExtra("bright", optDouble("bright", 80.0).toFloat())
+    .putExtra("light", optBoolean("light", true)).putExtra("lmin", optDouble("lmin", getDouble("min")).toFloat())
+    .putExtra("curve", optInt("curve", 0)).putExtra("lcurve", optInt("lcurve", 1)).putExtra("bright", optDouble("bright", 80.0).toFloat())
 
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
