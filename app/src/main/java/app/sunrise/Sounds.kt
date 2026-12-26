@@ -11,10 +11,61 @@ private const val RATE = 22050
 
 fun Context.soundFile(kind: String): File {
     if (kind == "fichier") File(safe.filesDir, "son").let { if (it.exists()) return it }
-    val birds = kind == "oiseaux"
-    val f = File(safe.filesDir, if (birds) "oiseaux.wav" else "vagues.wav")
-    if (!f.exists()) writeWav(f, if (birds) birds() else waves())
+    if (kind.startsWith("lib:")) File(library(), kind.removePrefix("lib:")).let { if (it.exists()) return it }
+    val name = if (builtIn.any { it.first == kind }) kind else "vagues"
+    val f = File(safe.filesDir, "$name.wav")
+    if (!f.exists()) writeWav(f, when (name) {
+        "oiseaux" -> birds()
+        "pluie" -> rain()
+        "vent" -> wind()
+        "foret" -> { val w = wind(); val b = birds(); FloatArray(b.size) { b[it] * 0.8f + w[it % w.size] * 0.35f } }
+        "musique" -> music()
+        else -> waves()
+    })
     return f
+}
+
+val builtIn = listOf("vagues" to "Vagues", "oiseaux" to "Oiseaux", "pluie" to "Pluie",
+    "foret" to "Forêt", "vent" to "Vent", "musique" to "Musique douce")
+fun Context.library() = File(safe.filesDir, "sons").apply { mkdirs() }
+/** Identifiant et nom de chaque son : intégrés puis importés. */
+fun Context.sounds(): List<Pair<String, String>> = builtIn +
+    (if (File(safe.filesDir, "son").exists()) listOf("fichier" to "Mon premier fichier") else emptyList()) +
+    library().listFiles().orEmpty().map { "lib:${it.name}" to it.name.substringBeforeLast('.') }
+fun Context.soundLabel(id: String) = sounds().find { it.first == id }?.second ?: "Vagues"
+
+private fun rain(): FloatArray {
+    var low = 0f
+    var drop = 0f
+    return FloatArray(RATE * 20) {
+        val n = Random.nextFloat() * 2 - 1
+        low += 0.45f * (n - low)
+        if (Random.nextInt(900) == 0) drop = 0.5f
+        drop *= 0.985f
+        (n - low) * 0.22f + low * 0.18f + n * drop * 0.5f
+    }
+}
+
+private fun wind(): FloatArray {
+    var a = 0f
+    var b = 0f
+    return FloatArray(RATE * 20) { i ->
+        a += 0.04f * (Random.nextFloat() * 2 - 1 - a)
+        b += 0.04f * (a - b)
+        b * (3.5f + 2f * sin(2 * PI * i / (RATE * 10.0)).toFloat())
+    }
+}
+
+/** Quatre accords tenus, chacun monte et s'éteint en 5 secondes. */
+private fun music(): FloatArray {
+    val chords = listOf(listOf(261.6, 329.6, 392.0), listOf(220.0, 261.6, 329.6),
+        listOf(174.6, 220.0, 261.6), listOf(196.0, 246.9, 293.7))
+    val len = RATE * 5
+    return FloatArray(len * 4) { i ->
+        val x = (i % len).toDouble() / len
+        (chords[i / len].sumOf { sin(2 * PI * it * i / RATE) + 0.25 * sin(4 * PI * it * i / RATE) } *
+            0.18 * sin(PI * x)).toFloat()
+    }
 }
 
 private fun waves(): FloatArray {

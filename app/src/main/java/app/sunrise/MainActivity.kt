@@ -84,16 +84,18 @@ class MainActivity : ComponentActivity() {
                     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                         val wide = maxWidth >= 600.dp
                         val tabs = @Composable {
-                            listOf("Accueil", "Réveils", "Lumières", "Réglages").forEach {
-                                TextButton({ go(it) }) {
-                                    Text(it, color = if (it == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf("Accueil", "Réveils", "Sons", "Lumières", "Réglages").forEach {
+                                TextButton({ go(it) }, contentPadding = PaddingValues(2.dp)) {
+                                    Text(it, fontSize = 13.sp, maxLines = 1, color = if (it == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                         val page = @Composable {
                             key(version, tab) {
                                 when (tab) {
-                                    "Accueil" -> Page { Ringing(); Home { go("Réveils") } }
+                                    "Accueil" -> Page { Ringing(); Home { go("Réveils") }; Second("Studio de progression") { go("Studio") } }
+                                    "Studio" -> Page { Studio() }
+                                    "Sons" -> Page { Title("Sons"); SoundList(null) {} }
                                     "Lumières" -> Page { Lights() }
                                     "Réglages" -> Page { Options() }
                                     else -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -157,7 +159,7 @@ private fun Context.preview(o: JSONObject) {
 }
 
 /** La signature de SUNRISE : le matin dessiné, le ciel qui s'éclaire puis le son qui monte. */
-@Composable private fun Timeline(o: JSONObject) {
+@Composable fun Timeline(o: JSONObject) {
     val total = o.lead().toFloat()
     @Composable fun lane(label: String, minutes: Double, from: Double, to: Double, kind: Int, brush: Brush) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -234,7 +236,7 @@ private fun Context.preview(o: JSONObject) {
     Second("Aperçu en 1 minute") { c.preview(o) }
 }
 
-private fun Context.save(o: JSONObject) {
+fun Context.save(o: JSONObject) {
     val all = alarms()
     if (!o.has("id")) o.put("id", (all.maxOfOrNull { it.getLong("id") } ?: 0L) + 1)
     all.removeAll { it.getLong("id") == o.getLong("id") }
@@ -285,7 +287,7 @@ private fun daysText(mask: Int) = when (mask) {
     }
 }
 
-@Composable private fun Stepper(label: String, value: Int, set: (Int) -> Unit) =
+@Composable fun Stepper(label: String, value: Int, set: (Int) -> Unit) =
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         OutlinedButton({ set((value - if (value > 10) 5 else 1).coerceAtLeast(1)) }) { Text("−") }
@@ -293,13 +295,13 @@ private fun daysText(mask: Int) = when (mask) {
         OutlinedButton({ set((value + if (value >= 10) 5 else 1).coerceAtMost(60)) }) { Text("+") }
     }
 
-@Composable private fun Level(label: String, value: Float, set: (Float) -> Unit) {
+@Composable fun Level(label: String, value: Float, set: (Float) -> Unit) {
     val word = when { value < 10 -> "à peine audible ou visible"; value < 40 -> "doux"; value < 70 -> "moyen"; else -> "fort" }
     Text("$label : ${value.roundToInt()} %, $word")
     Slider(value, set, valueRange = 1f..100f)
 }
 
-@Composable private fun Choices(labels: List<String>, selected: Int, set: (Int) -> Unit) =
+@Composable fun Choices(labels: List<String>, selected: Int, set: (Int) -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, t ->
             if (i == selected) Button({ set(i) }, Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text(t) }
@@ -317,12 +319,6 @@ private fun daysText(mask: Int) = when (mask) {
         val t = LocalTime.parse(initial)
         TimePickerDialog(c, { _, h, m -> result(LocalTime.of(h, m).toString()) }, t.hour, t.minute, true).show()
     }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            c.contentResolver.openInputStream(uri)?.use { input -> File(c.safe.filesDir, "son").outputStream().use { input.copyTo(it) } }
-            set("sound", "fichier")
-        }
-    }
     val days = d.getInt("days")
     val light = d.optBoolean("light", true)
     val sound = d.getDouble("min").toInt()
@@ -332,9 +328,6 @@ private fun daysText(mask: Int) = when (mask) {
     val bright = d.optDouble("bright", 80.0).toFloat()
     val ask = d.optString("ask")
     val curves = listOf("Régulière", "En douceur", "Sur la fin")
-    val sounds = listOf("vagues", "oiseaux", "fichier")
-    val names = listOf("Vagues", "Oiseaux", "Mon fichier")
-    val chosen = sounds.indexOf(d.getString("sound")).coerceAtLeast(0)
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(done) { Text("Annuler") }
@@ -367,8 +360,8 @@ private fun daysText(mask: Int) = when (mask) {
                     }
                 }
             }
-            Section("Son", "${names[chosen]}, $sound min, jusqu’à ${to.roundToInt()} %", open == "son", { flip("son") }) {
-                Choices(names, chosen) { if (it == 2) file.launch(arrayOf("audio/*")) else set("sound", sounds[it]) }
+            Section("Son", "${c.soundLabel(d.getString("sound"))}, $sound min, jusqu’à ${to.roundToInt()} %", open == "son", { flip("son") }) {
+                SoundList(d.getString("sound")) { set("sound", it) }
                 Stepper("Durée", sound) { set("min", it) }
                 Level("Volume au début", from) { set("from", it.roundToInt()) }
                 Level("Volume à la fin", to) { set("to", it.roundToInt()) }

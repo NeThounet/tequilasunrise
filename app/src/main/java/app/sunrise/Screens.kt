@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import org.json.JSONObject
 
 private val good = Color(0xFF2E7D5B)
 
@@ -148,4 +149,79 @@ private val good = Color(0xFF2E7D5B)
     Muted("À vérifier à la main chez Samsung : ajoutez SUNRISE aux applications jamais mises en veille.")
     TextButton({ journal = !journal }) { Text(if (journal) "Masquer le journal" else "Voir le journal") }
     if (journal) Muted(if (c.logFile().exists()) c.logFile().readLines().takeLast(30).reversed().joinToString("\n") else "Vide")
+}
+
+/** Bibliothèque : écouter, mettre en favori, importer, supprimer. Sert aussi à choisir le son d'un réveil. */
+@Composable fun SoundList(selected: String?, choose: (String) -> Unit) {
+    val c = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf("") }
+    var favorites by remember { mutableStateOf(c.prefs.getStringSet("fav", emptySet())!!.toSet()) }
+    val list = remember(tick, favorites) { c.sounds().sortedByDescending { it.first in favorites } }
+    fun stop() { c.stopService(Intent(c, RingService::class.java)); playing = "" }
+    DisposableEffect(Unit) { onDispose { if (playing.isNotEmpty()) c.stopService(Intent(c, RingService::class.java)) } }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = c.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Son ${System.currentTimeMillis()}"
+            val target = java.io.File(c.library(), name.replace('/', '-'))
+            c.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
+            tick++
+            choose("lib:${target.name}")
+        }
+    }
+    list.forEach { (id, label) ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (selected != null) RadioButton(selected == id, { choose(id) })
+            Text(label, Modifier.weight(1f).clickable { choose(id) }.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
+            TextButton({
+                favorites = if (id in favorites) favorites - id else favorites + id
+                c.prefs.edit().putStringSet("fav", favorites).apply()
+            }) { Text(if (id in favorites) "★" else "☆", fontSize = 20.sp) }
+            TextButton({
+                if (playing == id) stop() else {
+                    playing = id
+                    c.startForegroundService(Intent(c, RingService::class.java).putExtra("name", "Écoute : $label")
+                        .putExtra("sound", id).putExtra("from", 50f).putExtra("to", 50f).putExtra("min", 1f))
+                }
+            }) { Text(if (playing == id) "Arrêter" else "Écouter") }
+        }
+        if (selected == null && id.startsWith("lib:")) TextButton({
+            stop(); java.io.File(c.library(), id.removePrefix("lib:")).delete(); tick++
+        }) { Text("Supprimer $label") }
+        HorizontalDivider()
+    }
+    Second("Importer un fichier audio") { file.launch(arrayOf("audio/*")) }
+}
+
+/** Studio : les deux progressions d'un réveil, en grand. */
+@Composable fun Studio() {
+    val c = LocalContext.current
+    val all = remember { c.alarms() }
+    var d by remember { mutableStateOf(all.firstOrNull()) }
+    var saved by remember { mutableStateOf(false) }
+    Title("Studio de progression")
+    val o = d
+    if (o == null) { Muted("Créez d’abord un réveil."); return }
+    fun set(k: String, v: Any) { d = JSONObject(o.toString()).put(k, v); saved = false }
+    all.forEach { a ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(a.getLong("id") == o.getLong("id"), { d = a; saved = false })
+            Text("${a.getString("time")}  ${a.getString("name")}")
+        }
+    }
+    Timeline(o)
+    val curves = listOf("Régulière", "En douceur", "Sur la fin")
+    Text("Son", fontWeight = FontWeight.Bold)
+    Stepper("Durée", o.getDouble("min").toInt()) { set("min", it) }
+    Level("Volume au début", o.getDouble("from").toFloat()) { set("from", it.roundToInt()) }
+    Level("Volume à la fin", o.getDouble("to").toFloat()) { set("to", it.roundToInt()) }
+    Choices(curves, o.optInt("curve", 0)) { set("curve", it) }
+    if (o.optBoolean("light", true)) {
+        Text("Lumière", fontWeight = FontWeight.Bold)
+        Stepper("Durée", o.optDouble("lmin", o.getDouble("min")).toInt()) { set("lmin", it) }
+        Level("Luminosité à la fin", o.optDouble("bright", 80.0).toFloat()) { set("bright", it.roundToInt()) }
+        Choices(curves, o.optInt("lcurve", 1)) { set("lcurve", it) }
+    }
+    Main(if (saved) "Enregistré" else "Enregistrer") { c.save(JSONObject(o.toString())); saved = true }
 }
