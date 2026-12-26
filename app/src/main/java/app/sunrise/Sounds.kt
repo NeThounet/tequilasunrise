@@ -20,13 +20,16 @@ fun Context.soundFile(kind: String): File {
         "vent" -> wind()
         "foret" -> { val w = wind(); val b = birds(); FloatArray(b.size) { b[it] * 0.8f + w[it % w.size] * 0.35f } }
         "musique" -> music()
+        "grillons" -> crickets()
+        "brun" -> wind().also { a -> for (k in a.indices) a[k] *= 0.8f }
         else -> waves()
     })
     return f
 }
 
 val builtIn = listOf("vagues" to "Vagues", "oiseaux" to "Oiseaux", "pluie" to "Pluie",
-    "foret" to "Forêt", "vent" to "Vent", "musique" to "Musique douce")
+    "foret" to "Forêt", "vent" to "Vent", "musique" to "Musique douce",
+    "grillons" to "Nuit d’été", "brun" to "Bruit grave")
 fun Context.library() = File(safe.filesDir, "sons").apply { mkdirs() }
 /** Identifiant et nom de chaque son : intégrés puis importés. */
 fun Context.sounds(): List<Pair<String, String>> = builtIn +
@@ -106,4 +109,10 @@ private fun writeWav(f: File, s: FloatArray) {
     b.put("data".toByteArray()).putInt(s.size * 2)
     for (v in s) b.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
     f.writeBytes(b.array())
+}
+
+private fun crickets() = FloatArray(RATE * 20) { i ->
+    val t = i.toDouble() / RATE
+    val chirp = if (t % 1.0 < 0.4 && (t * 25) % 1.0 < 0.5) 0.09 else 0.0
+    (chirp * sin(2 * PI * 4300 * t) + (Random.nextDouble() - 0.5) * 0.015).toFloat()
 }

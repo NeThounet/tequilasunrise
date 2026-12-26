@@ -136,6 +136,7 @@ private val good = Color(0xFF2E7D5B)
         c.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED
     val app = Uri.parse("package:${c.packageName}")
     Title("Réglages")
+    Extras()
     Text("Fiabilité du réveil", fontWeight = FontWeight.Bold)
     listOf("Alarmes à l’heure exacte" to exact, "Notifications" to notify,
         "Batterie sans restriction" to battery, "Accès au réseau local" to network).forEach { (label, ok) ->
@@ -194,34 +195,78 @@ private val good = Color(0xFF2E7D5B)
     Second("Importer un fichier audio") { file.launch(arrayOf("audio/*")) }
 }
 
-/** Studio : les deux progressions d'un réveil, en grand. */
-@Composable fun Studio() {
+/** L'inverse du réveil : la lumière et le son s'éteignent peu à peu. */
+@Composable fun Sleep() {
     val c = LocalContext.current
-    val all = remember { c.alarms() }
-    var d by remember { mutableStateOf(all.firstOrNull()) }
-    var saved by remember { mutableStateOf(false) }
-    Title("Studio de progression")
-    val o = d
-    if (o == null) { Muted("Créez d’abord un réveil."); return }
-    fun set(k: String, v: Any) { d = JSONObject(o.toString()).put(k, v); saved = false }
-    all.forEach { a ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(a.getLong("id") == o.getLong("id"), { d = a; saved = false })
-            Text("${a.getString("time")}  ${a.getString("name")}")
+    var minutes by remember { mutableIntStateOf(c.prefs.getInt("sMin", 30)) }
+    var sound by remember { mutableStateOf(c.prefs.getString("sSound", "grillons")!!) }
+    var snd by remember { mutableStateOf(true) }
+    var light by remember { mutableStateOf(c.prefs.contains("hueKey")) }
+    var volume by remember { mutableFloatStateOf(35f) }
+    var bright by remember { mutableFloatStateOf(40f) }
+    var choosing by remember { mutableStateOf(false) }
+    Title("S’endormir")
+    Muted("Tout diminue doucement, puis s’éteint.")
+    Stepper("Durée", minutes) { minutes = it }
+    Block {
+        Toggle("Son", snd) { snd = it }
+        if (snd) {
+            TextButton({ choosing = !choosing }) { Text(c.soundLabel(sound) + if (choosing) " (fermer)" else " (changer)") }
+            if (choosing) SoundList(sound) { sound = it }
+            Level("Volume au début", volume) { volume = it }
         }
     }
-    Timeline(o)
-    val curves = listOf("Régulière", "En douceur", "Sur la fin")
-    Text("Son", fontWeight = FontWeight.Bold)
-    Stepper("Durée", o.getDouble("min").toInt()) { set("min", it) }
-    Level("Volume au début", o.getDouble("from").toFloat()) { set("from", it.roundToInt()) }
-    Level("Volume à la fin", o.getDouble("to").toFloat()) { set("to", it.roundToInt()) }
-    Choices(curves, o.optInt("curve", 0)) { set("curve", it) }
-    if (o.optBoolean("light", true)) {
-        Text("Lumière", fontWeight = FontWeight.Bold)
-        Stepper("Durée", o.optDouble("lmin", o.getDouble("min")).toInt()) { set("lmin", it) }
-        Level("Luminosité à la fin", o.optDouble("bright", 80.0).toFloat()) { set("bright", it.roundToInt()) }
-        Choices(curves, o.optInt("lcurve", 1)) { set("lcurve", it) }
+    Block {
+        Toggle("Lumière", light) { light = it }
+        if (light) Level("Luminosité au début", bright) { bright = it }
     }
-    Main(if (saved) "Enregistré" else "Enregistrer") { c.save(JSONObject(o.toString())); saved = true }
+    Button({
+        c.prefs.edit().putInt("sMin", minutes).putString("sSound", sound).apply()
+        c.startForegroundService(Intent(c, RingService::class.java).putExtra("sleep", true).putExtra("name", "Bonne nuit")
+            .putExtra("snd", snd).putExtra("sound", sound).putExtra("from", volume).putExtra("to", 0f)
+            .putExtra("min", minutes.toFloat()).putExtra("light", light).putExtra("lmin", minutes.toFloat())
+            .putExtra("bright", bright).putExtra("lcurve", 0))
+    }, Modifier.fillMaxWidth().height(52.dp), enabled = snd || light) { Text("Commencer") }
+}
+
+/** Vacances et sauvegarde. */
+@Composable fun Extras() {
+    val c = LocalContext.current
+    var message by remember { mutableStateOf("") }
+    fun all(action: (org.json.JSONObject) -> Unit) {
+        val list = c.alarms()
+        list.forEach(action); c.store(list); list.forEach { c.plan(it) }
+    }
+    Block {
+        Text("Vacances", fontWeight = FontWeight.Bold)
+        Second("Suspendre les réveils jusqu’au…") {
+            val today = java.time.LocalDate.now()
+            android.app.DatePickerDialog(c, { _, y, m, day ->
+                val until = java.time.LocalDate.of(y, m + 1, day).toString()
+                all { it.put("pause", until) }; message = "Suspendus jusqu’au $until inclus"
+            }, today.year, today.monthValue - 1, today.dayOfMonth).show()
+        }
+        Second("Reprendre maintenant") { all { it.remove("pause") }; message = "Réveils repris" }
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) c.contentResolver.openOutputStream(uri)?.use {
+            it.write(org.json.JSONArray(c.alarms()).toString().toByteArray()); message = "Réveils exportés"
+        }
+    }
+    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val a = org.json.JSONArray(c.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+            val list = List(a.length()) { a.getJSONObject(it) }
+            list.forEach { it.toAlarm() }
+            c.alarms().forEach { c.cancelPlan(it) }
+            c.store(list); list.forEach { c.plan(it) }
+            message = "Réveils restaurés"
+        }.onFailure { message = "Fichier non reconnu" }
+    }
+    Block {
+        Text("Sauvegarde des réveils", fontWeight = FontWeight.Bold)
+        Second("Exporter") { export.launch("sunrise-reveils.json") }
+        Second("Restaurer (remplace les réveils)") { load.launch(arrayOf("*/*")) }
+    }
+    if (message.isNotEmpty()) Muted(message)
 }

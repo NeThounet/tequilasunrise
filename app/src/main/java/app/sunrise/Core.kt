@@ -23,7 +23,8 @@ fun Context.log(msg: String) =
 fun shape(f: Float, kind: Int) = when (kind) { 1 -> f * f * (3 - 2 * f); 2 -> f * f * f; else -> f }
 
 fun JSONObject.lightMinutes() = if (optBoolean("light", true)) optDouble("lmin", getDouble("min")) else 0.0
-fun JSONObject.lead() = maxOf(getDouble("min"), lightMinutes())
+fun JSONObject.soundMinutes() = if (optBoolean("snd", true)) getDouble("min") else 0.0
+fun JSONObject.lead() = maxOf(soundMinutes(), lightMinutes(), 1.0)
 
 fun gain(percent: Float) = if (percent <= 0f) 0f else 10f.pow((percent - 100f) * 0.5f / 20f)
 
@@ -39,7 +40,7 @@ fun JSONObject.toAlarm(): Alarm {
         id = getLong("id"), name = getString("name"), time = LocalTime.parse(getString("time")),
         days = DayOfWeek.entries.filter { getInt("days") and (1 shl it.ordinal) != 0 }.toSet(),
         date = if (getInt("days") == 0) LocalDate.parse(getString("date")) else null,
-        enabled = optBoolean("on", true), skipHolidays = optBoolean("holidays"),
+        enabled = optBoolean("on", true), pausedUntil = optString("pause").ifEmpty { null }?.let { LocalDate.parse(it) }, skipHolidays = optBoolean("holidays"),
         cancelled = (0 until c.length()).map { LocalDate.parse(c.getString(it)) }.toSet(),
         leadMinutes = lead().toLong().coerceAtLeast(1),
     )
@@ -49,6 +50,7 @@ fun JSONObject.ring(c: Context) = Intent(c, RingService::class.java)
     .putExtra("name", getString("name")).putExtra("sound", getString("sound"))
     .putExtra("from", getDouble("from").toFloat()).putExtra("to", getDouble("to").toFloat())
     .putExtra("min", getDouble("min").toFloat())
+    .putExtra("snd", optBoolean("snd", true)).putExtra("tail", optInt("tail", 5)).putExtra("off", optInt("off", -1))
     .putExtra("light", optBoolean("light", true)).putExtra("lmin", optDouble("lmin", getDouble("min")).toFloat())
     .putExtra("curve", optInt("curve", 0)).putExtra("lcurve", optInt("lcurve", 1)).putExtra("bright", optDouble("bright", 80.0).toFloat())
 
@@ -131,5 +133,23 @@ class BootReceiver : BroadcastReceiver() {
             if (booted && old in 1..System.currentTimeMillis()) c.log("MANQUÉ : ${o.getString("name")}")
             c.plan(o)
         }
+    }
+}
+
+/** Extinction des lampes après la séance ; une valeur négative annule. */
+fun Context.lightsOff(minutes: Int) {
+    val am = getSystemService(AlarmManager::class.java)
+    val pi = PendingIntent.getBroadcast(this, 9000, Intent(this, LightsOffReceiver::class.java), FLAGS)
+    if (minutes < 0) am.cancel(pi)
+    else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + maxOf(minutes * 60_000L, 2000L), pi)
+}
+
+class LightsOffReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val pending = goAsync()
+        Thread {
+            runCatching { c.hueChosen().forEach { c.hueSwitch(it, false, 1) } }.onFailure { c.log("Hue : ${it.message}") }
+            pending.finish()
+        }.start()
     }
 }

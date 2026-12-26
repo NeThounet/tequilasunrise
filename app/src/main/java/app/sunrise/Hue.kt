@@ -90,7 +90,7 @@ fun Context.hueSet(id: String, progress: Float, final: Float, millis: Long, leve
 }
 
 /** Rampe par segments exécutés par le pont. Une lampe éteinte à la main n'est plus pilotée. */
-fun Context.hueRamp(duration: Long, final: Float, kind: Int) {
+fun Context.hueRamp(duration: Long, final: Float, kind: Int, reverse: Boolean = false) {
     val lamps = hueChosen().toMutableSet()
     if (lamps.isEmpty()) { log("Hue : aucune lampe choisie"); return }
     val steps = (duration / 60_000).toInt().coerceIn(12, 60)
@@ -101,8 +101,10 @@ fun Context.hueRamp(duration: Long, final: Float, kind: Int) {
         for (n in 0..steps) {
             for (id in lamps.toList()) runCatching {
                 if (id in started && !isOn(id)) { lamps.remove(id); log("Hue : lampe éteinte à la main") }
-                else if (n == 0) { hueSet(id, 0f, final, 0); started.add(id) }
-                else { val f = n.toFloat() / steps; hueSet(id, f, final, segment, shape(f, kind)); started.add(id) }
+                else {
+                    val f = (n.toFloat() / steps).let { if (reverse) 1 - it else it }
+                    hueSet(id, f, final, if (n == 0) 0 else segment, shape(f, kind)); started.add(id)
+                }
             }.onFailure { log("Hue : ${it.message}") }
             if (lamps.isEmpty()) return
             // La commande n vise le point n, atteint à n × segment.

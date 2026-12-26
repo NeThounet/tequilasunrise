@@ -7,7 +7,8 @@ import android.media.*
 import android.os.*
 
 class RingService : Service() {
-    companion object { @Volatile var running = false }
+    companion object { @Volatile var running = false; @Volatile var sleeping = false }
+    private var offAfter = -1
 
     private var player: MediaPlayer? = null
     private var lights: Thread? = null
@@ -43,13 +44,15 @@ class RingService : Service() {
     private fun start(i: Intent?) {
         release()
         running = true
+        sleeping = i?.getBooleanExtra("sleep", false) == true
+        lightsOff(-1)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("ring", "Réveil", NotificationManager.IMPORTANCE_HIGH)
             .apply { setSound(null, null) })
         val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         startForeground(1, Notification.Builder(this, "ring")
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("SUNRISE").setContentText(i?.getStringExtra("name") ?: "Réveil en cours")
+            .setContentTitle("SUNRISE").setContentText(i?.getStringExtra("name") ?: "Réveil en cours").setSubText(if (sleeping) "Endormissement" else "Réveil")
             .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(open, true).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Arrêter", command("STOP", 4)).build())
             .addAction(Notification.Action.Builder(null, "Reporter 10 min", command("SNOOZE", 5)).build())
@@ -59,10 +62,14 @@ class RingService : Service() {
         val to = i?.getFloatExtra("to", 65f) ?: 65f
         val curve = i?.getIntExtra("curve", 0) ?: 0
         val withLight = i?.getBooleanExtra("light", false) == true
-        val sound = ((i?.getFloatExtra("min", 20f) ?: 20f) * 60_000).toLong().coerceAtLeast(1000)
+        val hasSound = i?.getBooleanExtra("snd", true) != false
+        val sound = if (hasSound) ((i?.getFloatExtra("min", 20f) ?: 20f) * 60_000).toLong().coerceAtLeast(1000) else 0L
+        val tail = if (sleeping) 0L else (i?.getIntExtra("tail", 5) ?: 5) * 60_000L
+        offAfter = if (!withLight) -1 else if (sleeping) 0 else i!!.getIntExtra("off", -1)
+        val reverse = sleeping
         val light = if (withLight) ((i!!.getFloatExtra("lmin", 30f)) * 60_000).toLong().coerceAtLeast(1000) else 0L
-        val total = maxOf(sound, light)
-        val offset = total - sound
+        val total = maxOf(sound, light, 1000L)
+        val offset = if (reverse) 0L else total - sound
         lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sunrise:ring")
             .apply { setReferenceCounted(false); acquire(total + 3_600_000) }
 
@@ -70,10 +77,10 @@ class RingService : Service() {
             val bright = i!!.getFloatExtra("bright", 80f)
             val kind = i.getIntExtra("lcurve", 1)
             lights = Thread {
-                try { Thread.sleep(total - light); hueRamp(light, bright, kind) } catch (_: InterruptedException) { }
+                try { Thread.sleep(if (reverse) 0L else total - light); hueRamp(light, bright, kind, reverse) } catch (_: InterruptedException) { }
             }.also { it.start() }
         }
-        try { player = prepare(i?.getStringExtra("sound") ?: "vagues") } catch (e: Exception) { log("ERREUR audio : $e") }
+        if (hasSound) try { player = prepare(i?.getStringExtra("sound") ?: "vagues") } catch (e: Exception) { log("ERREUR audio : $e") }
         log("Réveil : son ${sound / 1000} s, lumière ${light / 1000} s")
 
         val t0 = SystemClock.elapsedRealtime()
@@ -82,14 +89,14 @@ class RingService : Service() {
             override fun run() {
                 val now = SystemClock.elapsedRealtime()
                 val t = now - t0
-                val f = ((t - offset).toFloat() / sound).coerceIn(0f, 1f)
+                val f = ((t - offset).toFloat() / sound.coerceAtLeast(1)).coerceIn(0f, 1f)
                 val p = from + (to - from) * shape(f, curve)
                 player?.let {
                     it.setVolume(gain(p), gain(p))
                     if (!muted && now >= pausedUntil && t >= offset && !it.isPlaying) it.start()
                 }
                 if (t >= nextLog) { log("t=${t / 1000} s, ${p.toInt()} %, joue=${player?.isPlaying}"); nextLog += 60_000 }
-                if (t < total + 300_000 + extra) handler.postDelayed(this, 50) else { log("Fin automatique"); stopSelf() }
+                if (t < total + tail + extra) handler.postDelayed(this, 50) else { log("Fin automatique"); stopSelf() }
             }
         })
     }
@@ -123,6 +130,7 @@ class RingService : Service() {
 
     override fun onDestroy() {
         running = false
+        if (offAfter >= 0) lightsOff(offAfter)
         release()
         val old = prefs.getInt("oldVolume", -1)
         if (old >= 0) {

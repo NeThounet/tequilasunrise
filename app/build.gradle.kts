@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose
 android {
     namespace = "app.sunrise"
     compileSdk = 37
-    defaultConfig { applicationId = "app.sunrise.lot0"; minSdk = 33; targetSdk = 37; versionCode = 8; versionName = "0.8" }
+    defaultConfig { applicationId = "app.sunrise.lot0"; minSdk = 33; targetSdk = 37; versionCode = 9; versionName = "0.9" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
