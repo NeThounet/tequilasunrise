@@ -11,4 +11,4 @@ jobs:
         with: { gradle-version: 9.6.0 }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: sunrise-v04, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: { name: "sunrise-${{ github.run_number }}", path: app/build/outputs/apk/debug/app-debug.apk }
